@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WeToon 서비스 교안 (솔라 추가)</title>
+<style>
+  :root { --accent:#ffd400; --bg:#0a0a0f; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg);
+    font-family: "Malgun Gothic","맑은 고딕",system-ui,sans-serif;
+    color: #fff;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  /* ---- Stage: 16:9 letterboxed ---- */
+  #stage {
+    position: fixed; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #slide-wrap {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    width: 100%;
+    max-width: 177.78vh;            /* 16/9 of viewport height */
+    max-height: 100vh;
+    background: #000;
+    box-shadow: 0 0 60px rgba(0,0,0,.6);
+    container-type: size;           /* cqh 단위 기준 (캡션 글자 크기 슬라이드에 맞춤) */
+  }
+
+  /* ---- 슬라이드 오버레이 (링크/QR 삽입: 9·10p) ---- */
+  .ov-mask { position: absolute; background: #0C101B; z-index: 2; pointer-events: none; }
+  .ov-qr   { position: absolute; z-index: 3; background: #fff; pointer-events: none; }
+  .ov-cap  {
+    position: absolute; z-index: 3; pointer-events: none;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; color: #fff; white-space: nowrap; line-height: 1.1;
+    font-size: 3.4cqh; text-shadow: 0 1px 2px rgba(0,0,0,.5);
+  }
+  .ov-cap .lnk {
+    color: #ffd400; text-decoration: underline; text-underline-offset: 3px;
+    pointer-events: auto; cursor: pointer; word-break: break-all;
+    margin-right: .2em;
+  }
+  .ov-cap .lnk:hover { color: #fff; }
+
+  /* ---- 마무리 인사 슬라이드 (23p, HTML) ---- */
+  .slide.closing {
+    background:
+      radial-gradient(circle at 50% 40%, #0b74c2 0%, #0357B5 52%, #024a9e 100%);
+    overflow: hidden;
+  }
+  .slide.closing::before {            /* 은은한 글로브 느낌의 빛무리 */
+    content: ""; position: absolute; inset: 0;
+    background: radial-gradient(circle at 50% 42%, rgba(255,255,255,.10) 0%, rgba(255,255,255,0) 38%);
+    pointer-events: none;
+  }
+  .cl-inner {
+    position: absolute; inset: 0; z-index: 1;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    text-align: center; padding: 4cqh 6cqw;
+  }
+  .slide.closing .cl-logo {
+    width: 40cqw; height: auto; object-fit: contain;
+    filter: drop-shadow(0 4px 10px rgba(0,0,0,.25));
+  }
+  .cl-tag {
+    margin-top: 1.6cqh; color: #ffffff; opacity: .8;
+    font-size: 2.1cqh; letter-spacing: .12em; font-style: italic;
+  }
+  .cl-title {
+    margin-top: 5cqh; color: #fff; font-weight: 800;
+    font-size: 8.6cqh; letter-spacing: -.01em; line-height: 1.05;
+    text-shadow: 0 3px 12px rgba(0,0,0,.25);
+  }
+  .cl-title::after {                  /* 옐로우 강조 점 */
+    content: ""; display: block; width: 7cqh; height: .9cqh;
+    background: #F4E328; border-radius: 1cqh; margin: 2.6cqh auto 0;
+  }
+  .cl-sub {
+    margin-top: 3.4cqh; color: #eaf3ff; font-weight: 500;
+    font-size: 3.5cqh; line-height: 1.65;
+  }
+  .cl-divider {
+    margin-top: 5cqh; width: 26cqw; height: 1px;
+    background: rgba(255,255,255,.35);
+  }
+  .cl-date {
+    margin-top: 2.2cqh; color: rgba(255,255,255,.6); font-size: 2cqh;
+    letter-spacing: .08em;
+  }
+  .thumb-closing {
+    width: 100%; aspect-ratio: 16/9;
+    background: radial-gradient(circle at 50% 42%, #0b74c2 0%, #0357B5 60%, #024a9e 100%);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6%;
+  }
+  .thumb-closing img { width: 55%; height: auto; }
+  .thumb-closing b { color: #fff; font-size: 13px; font-weight: 700; }
+  .slide {
+    position: absolute; inset: 0;
+    opacity: 0;
+    transition: opacity .25s ease;
+    pointer-events: none;
+  }
+  .slide.active { opacity: 1; pointer-events: auto; }
+  .slide img {
+    width: 100%; height: 100%;
+    object-fit: contain;
+    display: block;
+    -webkit-user-drag: none;
+  }
+
+  /* ---- Click navigation zones ---- */
+  .navzone {
+    position: fixed; top: 0; bottom: 0; width: 22%;
+    z-index: 20; cursor: pointer;
+    background: transparent;
+  }
+  #zone-prev { left: 0; }
+  #zone-next { right: 0; }
+
+  /* ---- Arrow buttons ---- */
+  .arrow {
+    position: fixed; top: 50%; transform: translateY(-50%);
+    z-index: 30;
+    width: 52px; height: 52px; border-radius: 50%;
+    border: none; cursor: pointer;
+    background: rgba(255,255,255,.12);
+    color: #fff; font-size: 26px; line-height: 52px;
+    transition: background .15s, opacity .3s;
+    opacity: 0;
+  }
+  body.show-ui .arrow { opacity: 1; }
+  .arrow:hover { background: rgba(255,255,255,.28); }
+  #btn-prev { left: 18px; }
+  #btn-next { right: 18px; }
+  .arrow:disabled { opacity: .15 !important; cursor: default; }
+
+  /* ---- Bottom bar ---- */
+  #bar {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    z-index: 30;
+    display: flex; align-items: center; gap: 14px;
+    padding: 10px 18px;
+    background: linear-gradient(to top, rgba(0,0,0,.55), transparent);
+    opacity: 0; transition: opacity .3s;
+  }
+  body.show-ui #bar { opacity: 1; }
+  #counter {
+    font-variant-numeric: tabular-nums;
+    font-size: 14px; letter-spacing: .5px;
+    background: rgba(0,0,0,.4); padding: 4px 10px; border-radius: 20px;
+  }
+  #title { font-size: 14px; opacity: .85; flex: 0 1 auto; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; }
+  #progress { flex: 1; height: 4px; background: rgba(255,255,255,.18);
+    border-radius: 4px; overflow: hidden; }
+  #progress > i { display: block; height: 100%; width: 0;
+    background: var(--accent); transition: width .25s; }
+  .tool {
+    background: rgba(255,255,255,.12); border: none; color: #fff;
+    width: 34px; height: 34px; border-radius: 8px; cursor: pointer;
+    font-size: 16px; transition: background .15s;
+  }
+  .tool:hover { background: rgba(255,255,255,.28); }
+
+  /* ---- Overview grid ---- */
+  #overview {
+    position: fixed; inset: 0; z-index: 50;
+    background: rgba(8,8,14,.97);
+    display: none; grid-template-columns: repeat(auto-fill, minmax(220px,1fr));
+    gap: 14px; padding: 24px; overflow-y: auto;
+    align-content: start;
+  }
+  #overview.open { display: grid; }
+  .thumb { position: relative; cursor: pointer; border-radius: 6px;
+    overflow: hidden; border: 2px solid transparent; background:#000; }
+  .thumb img { width: 100%; display: block; aspect-ratio:16/9; object-fit:contain; }
+  .thumb:hover { border-color: var(--accent); }
+  .thumb.current { border-color: var(--accent); }
+  .thumb span { position: absolute; left: 6px; top: 6px;
+    background: rgba(0,0,0,.65); font-size: 12px; padding: 2px 7px;
+    border-radius: 10px; }
+
+  /* ---- Help hint ---- */
+  #hint {
+    position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+    z-index: 40; font-size: 13px; opacity: 0; transition: opacity .4s;
+    background: rgba(0,0,0,.55); padding: 7px 16px; border-radius: 20px;
+    pointer-events: none; white-space: nowrap;
+  }
+  body.show-ui #hint { opacity: .9; }
+</style>
+</head>
+<body>
+  <div id="stage"><div id="slide-wrap"></div></div>
+
+  <div class="navzone" id="zone-prev"></div>
+  <div class="navzone" id="zone-next"></div>
+
+  <button class="arrow" id="btn-prev" aria-label="이전">&#10094;</button>
+  <button class="arrow" id="btn-next" aria-label="다음">&#10095;</button>
+
+  <div id="hint">← → 이동 · F 전체화면 · O 한눈에보기 · Home/End 처음·끝</div>
+
+  <div id="bar">
+    <span id="counter">1 / 25</span>
+    <span id="title"></span>
+    <div id="progress"><i></i></div>
+    <button class="tool" id="t-grid" title="한눈에 보기 (O)">▦</button>
+    <button class="tool" id="t-full" title="전체화면 (F)">⛶</button>
+  </div>
+
+  <div id="overview"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  const TOTAL = 23;
+  // 슬라이드 제목 (한눈에보기 / 타이틀 표시용)
+  const TITLES = [
+    "표지 — 전국민 AI 경진대회 위툰 프로그램 교안",
+    "회원가입 — wetoon.ai/ko 접속",
+    "로그인 — 구글·카카오·이메일",
+    "이메일 계정 로그인",
+    "Step 01. 프로젝트를 생성해주세요",
+    "Step 02. 글의 종류 선택 [웹툰]",
+    "Step 03. 꼭 넣고 싶은 내용 작성",
+    "Step 04. AI 질문에 답하며 작품 구체화",
+    "WeToon × upstage — Solar Mini 소개",
+    "Solar Pro 3 — 시나리오로 만들기",
+    "Step 05. 웹툰의 그림체 선택",
+    "6가지 그림체 중 선택",
+    "Step 06. 나만의 캐릭터 만들기",
+    "Step 07. 시나리오 3개 중 선택",
+    "편집으로 시나리오 내용 수정",
+    "Step 08. 나만의 캐릭터 선택",
+    "Step 09. 컷 선택 및 편집하기",
+    "추가 컷 생성 / 프롬프트 생성",
+    "말풍선·효과음·텍스트·사진 추가",
+    "미리보기 / 최종 제목 정하기",
+    "Step 07. 완성하기",
+    "Step 08. 웹툰 다운로드",
+    "마무리 인사 — 수고하셨습니다!"
+  ];
+
+  const wrap = document.getElementById("slide-wrap");
+  const counter = document.getElementById("counter");
+  const titleEl = document.getElementById("title");
+  const progress = document.querySelector("#progress > i");
+  const btnPrev = document.getElementById("btn-prev");
+  const btnNext = document.getElementById("btn-next");
+  const overview = document.getElementById("overview");
+
+  const pad = n => String(n).padStart(2, "0");
+  const src = i => "images/page_" + pad(i + 1) + ".png";
+
+  // 슬라이드 DOM 생성 (현재 ±1만 미리 로드, 나머지는 지연 로드)
+  const slides = [];
+  for (let i = 0; i < TOTAL; i++) {
+    const s = document.createElement("div");
+    s.className = "slide";
+    if (i === TOTAL - 1) {                 // 마지막: 마무리 인사 (HTML 슬라이드)
+      s.classList.add("closing");
+      s.innerHTML =
+        '<div class="cl-inner">' +
+          '<img class="cl-logo" src="images/logo_wetoon.png" alt="WeToon">' +
+          '<div class="cl-tag">Your own webtoons by AI</div>' +
+          '<h1 class="cl-title">수고하셨습니다!</h1>' +
+          '<p class="cl-sub">나만의 웹툰, 멋지게 완성하셨나요?<br>' +
+          'WeToon과 함께한 반짝이는 이야기를 마음껏 펼쳐보세요!</p>' +
+          '<div class="cl-divider"></div>' +
+          '<div class="cl-date">2026. 06</div>' +
+        '</div>';
+      wrap.appendChild(s);
+      slides.push({ el: s, img: null, loaded: true });
+      continue;
+    }
+    const img = document.createElement("img");
+    img.alt = TITLES[i] || ("슬라이드 " + (i + 1));
+    img.loading = "lazy";
+    s.appendChild(img);
+    wrap.appendChild(s);
+    slides.push({ el: s, img: img, loaded: false });
+  }
+
+  // ---- 슬라이드별 오버레이: (링크 삽입 예정) → 실제 링크 + QR (9·10p) ----
+  // 좌표는 원본 1600x900 기준을 %로 환산 (픽셀 스캔으로 측정)
+  const LINK = "https://ai.miceplans.kr/";
+  const OVERLAYS = {
+    8: { // 9페이지
+      capMask: { l: 31.25, t: 89.44, w: 37.5, h: 6.89 },
+      qrMask:  { l: 49.44, t: 24.22, w: 12.5, h: 22.22 },
+      qr:      { l: 50.19, t: 25.56, w: 11.0, h: 19.56 },
+      cap:     { l: 15, t: 88.7, w: 70,
+                 tail: "에 접속해보세요." }
+    },
+    9: { // 10페이지
+      capMask: { l: 5, t: 88.89, w: 80, h: 7.33 },
+      qrMask:  { l: 85.44, t: 79.44, w: 11.56, h: 20.56 },
+      qr:      { l: 86.0, t: 80.44, w: 10.5, h: 18.67 },
+      cap:     { l: 5, t: 88.2, w: 80,
+                 tail: "에 접속하여 내가 만든 이야기를 웹툰 시나리오로 만들어보세요." }
+    }
+  };
+  function place(el, c) {
+    el.style.left = c.l + "%"; el.style.top = c.t + "%";
+    if (c.w != null) el.style.width = c.w + "%";
+    if (c.h != null) el.style.height = c.h + "%";
+  }
+  Object.keys(OVERLAYS).forEach(function (k) {
+    const host = slides[+k].el, o = OVERLAYS[k];
+    if (o.capMask) { const d = document.createElement("div"); d.className = "ov-mask"; place(d, o.capMask); host.appendChild(d); }
+    if (o.qrMask)  { const d = document.createElement("div"); d.className = "ov-mask"; place(d, o.qrMask); host.appendChild(d); }
+    if (o.cap) {
+      const c = document.createElement("div"); c.className = "ov-cap"; place(c, o.cap);
+      const a = document.createElement("a");
+      a.className = "lnk"; a.href = LINK; a.target = "_blank"; a.rel = "noopener";
+      a.textContent = LINK;
+      c.appendChild(a);
+      c.appendChild(document.createTextNode(o.cap.tail));
+      host.appendChild(c);
+    }
+    if (o.qr) {
+      const im = document.createElement("img");
+      im.className = "ov-qr"; im.src = "images/qr_official.png";
+      im.alt = "QR 코드: " + LINK; place(im, o.qr);
+      host.appendChild(im);
+    }
+  });
+
+  let cur = 0;
+
+  function ensureLoaded(i) {
+    if (i < 0 || i >= TOTAL) return;
+    const s = slides[i];
+    if (!s.loaded) { s.img.src = src(i); s.loaded = true; }
+  }
+
+  function show(i) {
+    i = Math.max(0, Math.min(TOTAL - 1, i));
+    slides[cur].el.classList.remove("active");
+    cur = i;
+    ensureLoaded(i); ensureLoaded(i - 1); ensureLoaded(i + 1);
+    slides[i].el.classList.add("active");
+    counter.textContent = (i + 1) + " / " + TOTAL;
+    titleEl.textContent = TITLES[i] || "";
+    progress.style.width = ((i + 1) / TOTAL * 100) + "%";
+    btnPrev.disabled = (i === 0);
+    btnNext.disabled = (i === TOTAL - 1);
+    if (location.hash !== "#" + (i + 1)) history.replaceState(null, "", "#" + (i + 1));
+    markOverview();
+  }
+
+  const next = () => show(cur + 1);
+  const prev = () => show(cur - 1);
+
+  // ---- 입력 ----
+  btnNext.addEventListener("click", next);
+  btnPrev.addEventListener("click", prev);
+  document.getElementById("zone-next").addEventListener("click", next);
+  document.getElementById("zone-prev").addEventListener("click", prev);
+
+  document.addEventListener("keydown", function (e) {
+    if (overview.classList.contains("open")) {
+      if (e.key === "Escape" || e.key === "o" || e.key === "O") toggleOverview();
+      return;
+    }
+    switch (e.key) {
+      case "ArrowRight": case "PageDown": case " ": case "Enter": next(); e.preventDefault(); break;
+      case "ArrowLeft": case "PageUp": prev(); e.preventDefault(); break;
+      case "Home": show(0); break;
+      case "End": show(TOTAL - 1); break;
+      case "f": case "F": toggleFull(); break;
+      case "o": case "O": toggleOverview(); break;
+    }
+  });
+
+  // ---- 전체화면 ----
+  function toggleFull() {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+    else document.exitFullscreen?.();
+  }
+  document.getElementById("t-full").addEventListener("click", toggleFull);
+
+  // ---- 한눈에 보기 ----
+  let overviewBuilt = false;
+  function buildOverview() {
+    if (overviewBuilt) return;
+    for (let i = 0; i < TOTAL; i++) {
+      const t = document.createElement("div");
+      t.className = "thumb"; t.dataset.i = i;
+      if (i === TOTAL - 1) {          // 마무리 인사: 이미지 대신 미니 타일
+        const c = document.createElement("div");
+        c.className = "thumb-closing";
+        c.innerHTML = '<img src="images/logo_wetoon.png" alt=""><b>수고하셨습니다!</b>';
+        t.appendChild(c);
+      } else {
+        const im = document.createElement("img");
+        im.src = src(i); im.loading = "lazy"; im.alt = "";
+        t.appendChild(im);
+      }
+      const sp = document.createElement("span"); sp.textContent = i + 1;
+      t.appendChild(sp);
+      t.addEventListener("click", function () {
+        show(i); toggleOverview();
+      });
+      overview.appendChild(t);
+    }
+    overviewBuilt = true;
+  }
+  function markOverview() {
+    if (!overviewBuilt) return;
+    overview.querySelectorAll(".thumb").forEach(t =>
+      t.classList.toggle("current", +t.dataset.i === cur));
+  }
+  function toggleOverview() {
+    buildOverview();
+    overview.classList.toggle("open");
+    markOverview();
+  }
+  document.getElementById("t-grid").addEventListener("click", toggleOverview);
+
+  // ---- UI 자동 숨김 ----
+  let hideTimer;
+  function showUI() {
+    document.body.classList.add("show-ui");
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => document.body.classList.remove("show-ui"), 2500);
+  }
+  document.addEventListener("mousemove", showUI);
+  document.addEventListener("keydown", showUI);
+  document.addEventListener("touchstart", showUI, {passive:true});
+
+  // ---- 터치 스와이프 ----
+  let tx = 0;
+  document.addEventListener("touchstart", e => { tx = e.touches[0].clientX; }, {passive:true});
+  document.addEventListener("touchend", e => {
+    const dx = e.changedTouches[0].clientX - tx;
+    if (Math.abs(dx) > 50) (dx < 0 ? next() : prev());
+  }, {passive:true});
+
+  // ---- 시작 ----
+  const start = Math.max(0, Math.min(TOTAL - 1, (parseInt(location.hash.slice(1), 10) || 1) - 1));
+  show(start);
+  showUI();
+})();
+</script>
+</body>
+</html>
